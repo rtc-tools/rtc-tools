@@ -405,6 +405,15 @@ class TestExportDataset(TestCase):
                 "does not match its expected value.",
             )
 
+    def check_fill_values_are_nan(self, variable_names):
+        for variable_name in variable_names:
+            variable = self.dataset.variables[variable_name]
+            self.assertIn("_FillValue", variable.ncattrs(), f"{variable_name} has no fill value.")
+            self.assertTrue(
+                np.isnan(variable.getncattr("_FillValue")),
+                f"{variable_name} fill value is not NaN.",
+            )
+
     def check_associated_dimensions(self, _variables, _expected_variable_associated_dimensions):
         for _variable, _expected_dimensions in zip(
             _variables, _expected_variable_associated_dimensions, strict=True
@@ -608,6 +617,7 @@ class TestExportDataset(TestCase):
         self.check_attributes(_variable, _attributes, _attribute_values)
 
     def test_create_variables_without_ensemble(self):
+        """Exported variables without an ensemble must use NaN fill values."""
         # TODO: rewrite test to be independent of succes of reading a netcdf file.
 
         unique_parameter_ids = ["u_min", "u_max", "x", "w", "constant_input", "u"]
@@ -641,9 +651,10 @@ class TestExportDataset(TestCase):
             * 6,
         )
 
-        # TODO: check fill_value
+        self.check_fill_values_are_nan(unique_parameter_ids)
 
     def test_create_variables_with_ensemble(self):
+        """Exported variables with an ensemble must use NaN fill values."""
         # TODO: rewrite test to be independent of succes of reading a netcdf file.
 
         unique_parameter_ids = [
@@ -685,7 +696,7 @@ class TestExportDataset(TestCase):
             * 7,
         )
 
-        # TODO: check fill_value
+        self.check_fill_values_are_nan(unique_parameter_ids)
 
     def test_write_output_values(self):
         files = (
