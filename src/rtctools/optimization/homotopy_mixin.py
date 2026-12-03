@@ -30,7 +30,7 @@ class HomotopyMixin(OptimizationProblem):
     __theta_input = None
 
     def seed(self, ensemble_member):
-        seed = super().seed(ensemble_member)
+        seed = super().seed(ensemble_member).copy()
         options = self.homotopy_options()
 
         # Overwrite the seed only when the results of the latest run are
