@@ -9,6 +9,7 @@ from rtctools.optimization.collocated_integrated_optimization_problem import (
     CollocatedIntegratedOptimizationProblem,
 )
 from rtctools.optimization.csv_mixin import CSVMixin
+from rtctools.optimization.goal_programming_mixin import Goal, GoalProgrammingMixin
 from rtctools.optimization.homotopy_mixin import HomotopyMixin
 from rtctools.optimization.io_mixin import IOMixin
 from rtctools.optimization.modelica_mixin import ModelicaMixin
@@ -685,3 +686,166 @@ class TestSeedHomotopyIntegration(TestCase):
         self.assertEqual(problem.first_step_trace, [True, False])
 
 
+class _StateAtGoal(Goal):
+    function_range = (-10.0, 10.0)
+    target_min = 0.0
+
+    def __init__(self, t, priority):
+        self.t = t
+        self.priority = priority
+
+    def function(self, optimization_problem, ensemble_member):
+        return optimization_problem.state_at("x", self.t, ensemble_member)
+
+
+class _SeededHomotopyGPModel(
+    SeedMixin,
+    HomotopyMixin,
+    GoalProgrammingMixin,
+    ModelicaMixin,
+    CollocatedIntegratedOptimizationProblem,
+):
+    def __init__(self, seed_options, seed_data=None, fail_first_solve=False):
+        self._opts = seed_options
+        self._seed_data = seed_data
+        self._fail_first_solve = fail_first_solve
+        self.solve_trace = []
+        super().__init__(
+            input_folder=data_path(),
+            output_folder=data_path(),
+            model_folder=data_path(),
+            model_name="ModelHomotopyInput",
+        )
+
+    def seed_options(self) -> SeedOptions:
+        return self._opts
+
+    def read_seed_timeseries(self, path, **kwargs):
+        return self._seed_data
+
+    def homotopy_options(self):
+        opts = super().homotopy_options()
+        opts["skip_intermediate_priorities"] = True
+        opts["non_linear_thresh_time_idx"] = 6
+        return opts
+
+    def times(self, variable=None):
+        return np.linspace(0.0, 1.0, 11)
+
+    def goals(self):
+        return [_StateAtGoal(0.5, priority=1), _StateAtGoal(1.0, priority=2)]
+
+    def compiler_options(self):
+        compiler_options = super().compiler_options()
+        compiler_options["cache"] = False
+        compiler_options["library_folders"] = []
+        return compiler_options
+
+    def solver_success(self, solver_stats, log_solver_failure_as_error):
+        self.solve_trace.append((self.homotopy_theta, self._gp_first_run, self.using_external_seed))
+        if self._fail_first_solve and len(self.solve_trace) == 1:
+            return False, 20
+        return super().solver_success(solver_stats, log_solver_failure_as_error)
+
+
+class TestSeedMixinAdditionalEdgeCases(TestCase):
+    def _sample_seed(self):
+        t = np.linspace(0.0, 1.0, 11)
+        return [{"x": Timeseries(t, np.zeros_like(t)), "u": Timeseries(t, np.zeros_like(t))}]
+
+    def test_seed_homotopy_goal_programming_with_skip_intermediate_and_thresh(self):
+        # Seeded solve succeeds directly at theta=1.0 across both priorities
+        problem = _SeededHomotopyGPModel(
+            seed_options=SeedOptions(seed_timeseries="dummy.xml"),
+            seed_data=self._sample_seed(),
+        )
+        self.assertTrue(problem.optimize())
+        self.assertEqual(
+            problem.solve_trace,
+            [(1.0, True, True), (1.0, False, True)],
+        )
+
+        # Forced failure on seeded theta=1.0 falls back to theta=0.0 (P1 only) -> theta=1.0 (P1, P2)
+        problem_fb = _SeededHomotopyGPModel(
+            seed_options=SeedOptions(seed_timeseries="dummy.xml", fallback=True),
+            seed_data=self._sample_seed(),
+            fail_first_solve=True,
+        )
+        self.assertTrue(problem_fb.optimize())
+        self.assertEqual(
+            problem_fb.solve_trace,
+            [
+                (1.0, True, True),
+                (0.0, True, False),
+                (1.0, True, False),
+                (1.0, False, False),
+            ],
+        )
+
+    def test_ensemble_broadcasting_and_per_member_seeds(self):
+        single_member_seed = [{"x": Timeseries(np.array([0.0, 3600.0]), np.array([1.5, 2.5]))}]
+        problem_single = _DummySeedProblem(
+            seed_options=SeedOptions(seed_timeseries="s.xml"),
+            seed_map={"s.xml": single_member_seed},
+        )
+        problem_single.pre()
+        self.assertAlmostEqual(problem_single.seed_timeseries(0)["x"].values[0], 1.5, 1e-12)
+        # Member 1 falls back to member 0 when seed has only 1 member
+        self.assertAlmostEqual(problem_single.seed_timeseries(1)["x"].values[0], 1.5, 1e-12)
+
+        two_member_seed = [
+            {"x": Timeseries(np.array([0.0, 3600.0]), np.array([1.0, 2.0]))},
+            {"x": Timeseries(np.array([0.0, 3600.0]), np.array([5.0, 6.0]))},
+        ]
+        problem_multi = _DummySeedProblem(
+            seed_options=SeedOptions(seed_timeseries="m.xml"),
+            seed_map={"m.xml": two_member_seed},
+        )
+        problem_multi.pre()
+        self.assertAlmostEqual(problem_multi.seed_timeseries(0)["x"].values[0], 1.0, 1e-12)
+        self.assertAlmostEqual(problem_multi.seed_timeseries(1)["x"].values[0], 5.0, 1e-12)
+
+    def test_non_equidistant_grid_merge(self):
+        target_times = np.array([0.0, 600.0, 1800.0, 5400.0, 9000.0])
+        seed_ts = Timeseries(np.array([0.0, 1800.0, 7200.0]), np.array([0.0, 3.0, 9.0]))
+        default_vals = np.full(len(target_times), -1.0)
+
+        merged = SeedMixin._merge_timeseries(
+            target_times, seed_ts, default_vals, tail_extrapolation="hold_last"
+        )
+        # t=0 -> 0.0; t=600 -> 1/3 * 3.0 = 1.0; t=1800 -> 3.0;
+        # t=5400 -> 3.0 + (3600/5400)*(9.0-3.0) = 7.0; t=9000 -> hold_last 9.0
+        np.testing.assert_allclose(merged, [0.0, 1.0, 3.0, 7.0, 9.0])
+
+    def test_mixed_missing_and_valid_seed_paths(self):
+        valid_seed = [{"x": Timeseries(np.array([0.0, 3600.0]), np.array([4.0, 5.0]))}]
+        problem = _DummySeedProblem(
+            seed_options=SeedOptions(seed_timeseries=["missing.xml", "valid.xml"]),
+            seed_map={"valid.xml": valid_seed},
+            outcomes=[True],
+        )
+        self.assertTrue(problem.optimize())
+        self.assertEqual(problem.optimize_calls[0]["active_seed_path"], Path("valid.xml"))
+
+    def test_missing_read_seed_timeseries_method_raises_only_when_configured(self):
+        class _NoReaderProblem(SeedMixin, OptimizationProblem):
+            def __init__(self, opts):
+                self._opts = opts
+
+            def pre(self):
+                super().pre()
+
+            def seed_options(self) -> SeedOptions:
+                return self._opts
+
+        _NoReaderProblem.__abstractmethods__ = frozenset()
+
+        # Disabled seeding does not call read_seed_timeseries()
+        p_disabled = _NoReaderProblem(SeedOptions(seed_timeseries=None))
+        p_disabled.pre()
+        self.assertFalse(p_disabled.using_external_seed)
+
+        # Enabled seeding without reader raises NotImplementedError
+        p_enabled = _NoReaderProblem(SeedOptions(seed_timeseries="seed.xml"))
+        with self.assertRaises(NotImplementedError):
+            p_enabled.pre()
