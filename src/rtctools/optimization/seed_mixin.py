@@ -37,6 +37,12 @@ class SeedOptions:
             the initial seeded solve so an unsuitable seed fails fast and
             triggers fallback promptly. ``None`` leaves the solver's configured
             iteration limit unchanged.
+        homotopy_theta_start: Starting homotopy parameter value used by
+            :class:`HomotopyMixin` while an external seed is active. Defaults
+            to ``1.0`` (attempt the full non-linear problem directly when
+            seeded, reverting to the model's normal ``theta_start`` on
+            fallback). Set to ``None`` to leave :class:`HomotopyMixin`'s
+            ``theta_start`` unchanged.
         reader_options: Optional backend-specific keyword arguments forwarded
             to :meth:`read_seed_timeseries`.
     """
@@ -45,6 +51,7 @@ class SeedOptions:
     fallback: bool = True
     tail_extrapolation: TailExtrapolation = "default"
     max_iter_seeded: int | None = None
+    homotopy_theta_start: float | None = 1.0
     reader_options: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -63,6 +70,10 @@ class SeedOptions:
                     f"max_iter_seeded must be a positive integer, got {self.max_iter_seeded!r}."
                 )
             self.max_iter_seeded = int(self.max_iter_seeded)
+        if self.homotopy_theta_start is not None and not (0.0 <= self.homotopy_theta_start <= 1.0):
+            raise ValueError(
+                f"homotopy_theta_start must be in [0.0, 1.0], got {self.homotopy_theta_start!r}."
+            )
 
 
 class SeedMixin(OptimizationProblem):
@@ -302,14 +313,7 @@ class SeedMixin(OptimizationProblem):
         return merged
 
     def _is_first_homotopy_step(self) -> bool:
-        theta = getattr(self, "theta", None)
-        if theta is None:
-            theta = getattr(self, "_HomotopyMixin__theta", None)
-        if theta is None:
-            return True
-        homotopy_options = self.homotopy_options() if hasattr(self, "homotopy_options") else {}
-        theta_start = homotopy_options.get("theta_start", 0.0)
-        return bool(np.isclose(theta, theta_start))
+        return bool(getattr(self, "is_first_homotopy_step", True))
 
     def _is_initial_seeded_solve(self) -> bool:
         return bool(getattr(self, "_gp_first_run", True) and self._is_first_homotopy_step())

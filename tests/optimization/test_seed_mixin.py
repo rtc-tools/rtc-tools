@@ -9,6 +9,7 @@ from rtctools.optimization.collocated_integrated_optimization_problem import (
     CollocatedIntegratedOptimizationProblem,
 )
 from rtctools.optimization.csv_mixin import CSVMixin
+from rtctools.optimization.homotopy_mixin import HomotopyMixin
 from rtctools.optimization.io_mixin import IOMixin
 from rtctools.optimization.modelica_mixin import ModelicaMixin
 from rtctools.optimization.optimization_problem import OptimizationProblem
@@ -108,6 +109,15 @@ class TestSeedOptionsValidation(TestCase):
                 SeedOptions(max_iter_seeded=invalid)
         self.assertEqual(SeedOptions(max_iter_seeded=np.int64(25)).max_iter_seeded, 25)
         self.assertIs(type(SeedOptions(max_iter_seeded=np.int64(25)).max_iter_seeded), int)
+
+    def test_invalid_homotopy_theta_start_raises(self):
+        self.assertEqual(SeedOptions().homotopy_theta_start, 1.0)
+        self.assertIsNone(SeedOptions(homotopy_theta_start=None).homotopy_theta_start)
+        self.assertEqual(SeedOptions(homotopy_theta_start=0.5).homotopy_theta_start, 0.5)
+        with self.assertRaises(ValueError):
+            SeedOptions(homotopy_theta_start=-0.1)
+        with self.assertRaises(ValueError):
+            SeedOptions(homotopy_theta_start=1.1)
 
 
 class TestSeedMixinMergeTimeseries(TestCase):
@@ -561,4 +571,117 @@ class TestSeedMixinEndToEnd(TestCase):
             self.assertTrue(problem.optimize(preprocessing=False))
             self.assertTrue(problem.using_external_seed)
             self.assertLess(abs(problem.objective_value), 1e-6)
+
+
+class _SeededHomotopyModel(
+    SeedMixin, HomotopyMixin, ModelicaMixin, CollocatedIntegratedOptimizationProblem
+):
+    def __init__(self, seed_options, seed_data=None, fail_first_solve=False):
+        self._opts = seed_options
+        self._seed_data = seed_data
+        self._fail_first_solve = fail_first_solve
+        self.theta_trace = []
+        self.first_step_trace = []
+        super().__init__(
+            input_folder=data_path(),
+            output_folder=data_path(),
+            model_folder=data_path(),
+            model_name="ModelHomotopyParameter",
+        )
+
+    def seed_options(self) -> SeedOptions:
+        return self._opts
+
+    def read_seed_timeseries(self, path, **kwargs):
+        return self._seed_data
+
+    def times(self, variable=None):
+        return np.linspace(0.0, 1.0, 11)
+
+    def objective(self, ensemble_member):
+        return self.integral("x", ensemble_member=ensemble_member)
+
+    def compiler_options(self):
+        compiler_options = super().compiler_options()
+        compiler_options["cache"] = False
+        compiler_options["library_folders"] = []
+        return compiler_options
+
+    def solver_success(self, solver_stats, log_solver_failure_as_error):
+        self.theta_trace.append(self.homotopy_theta)
+        self.first_step_trace.append(self.is_first_homotopy_step)
+        if self._fail_first_solve and len(self.theta_trace) == 1:
+            return False, 20
+        return super().solver_success(solver_stats, log_solver_failure_as_error)
+
+
+class _WrongOrderHomotopySeedModel(
+    HomotopyMixin, SeedMixin, ModelicaMixin, CollocatedIntegratedOptimizationProblem
+):
+    def __init__(self):
+        super().__init__(
+            input_folder=data_path(),
+            output_folder=data_path(),
+            model_folder=data_path(),
+            model_name="ModelHomotopyParameter",
+        )
+
+    def times(self, variable=None):
+        return np.linspace(0.0, 1.0, 11)
+
+    def objective(self, ensemble_member):
+        return self.integral("x", ensemble_member=ensemble_member)
+
+    def compiler_options(self):
+        compiler_options = super().compiler_options()
+        compiler_options["cache"] = False
+        compiler_options["library_folders"] = []
+        return compiler_options
+
+
+class TestSeedHomotopyIntegration(TestCase):
+    def _sample_seed(self):
+        t = np.linspace(0.0, 1.0, 11)
+        return [{"x": Timeseries(t, np.zeros_like(t)), "u": Timeseries(t, np.zeros_like(t))}]
+
+    def test_wrong_mro_order_raises_value_error(self):
+        problem = _WrongOrderHomotopySeedModel()
+        with self.assertRaises(ValueError):
+            problem.optimize()
+
+    def test_seeded_homotopy_starts_directly_at_theta_one(self):
+        problem = _SeededHomotopyModel(
+            seed_options=SeedOptions(seed_timeseries="dummy.xml"),
+            seed_data=self._sample_seed(),
+        )
+        self.assertIsNone(problem.homotopy_theta)
+        self.assertTrue(problem.is_first_homotopy_step)
+
+        self.assertTrue(problem.optimize())
+        self.assertTrue(problem.using_external_seed)
+        self.assertEqual(problem.theta_trace, [1.0])
+        self.assertEqual(problem.first_step_trace, [True])
+        self.assertEqual(problem.homotopy_theta, 1.0)
+
+    def test_seeded_homotopy_fallback_reverts_to_theta_zero(self):
+        problem = _SeededHomotopyModel(
+            seed_options=SeedOptions(seed_timeseries="dummy.xml", fallback=True),
+            seed_data=self._sample_seed(),
+            fail_first_solve=True,
+        )
+        self.assertTrue(problem.optimize())
+        self.assertFalse(problem.using_external_seed)
+        self.assertEqual(problem.theta_trace, [1.0, 0.0, 1.0])
+        self.assertEqual(problem.first_step_trace, [True, True, False])
+
+    def test_homotopy_theta_start_none_keeps_default_theta_zero(self):
+        problem = _SeededHomotopyModel(
+            seed_options=SeedOptions(seed_timeseries="dummy.xml", homotopy_theta_start=None),
+            seed_data=self._sample_seed(),
+        )
+        self.assertTrue(problem.optimize())
+        self.assertTrue(problem.using_external_seed)
+        self.assertEqual(problem.theta_trace, [0.0, 1.0])
+        self.assertEqual(problem.first_step_trace, [True, False])
+
 
