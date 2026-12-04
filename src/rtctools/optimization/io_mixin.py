@@ -2,6 +2,7 @@ import bisect
 import logging
 import warnings
 from abc import ABCMeta, abstractmethod
+from pathlib import Path
 
 import casadi as ca
 import numpy as np
@@ -249,7 +250,7 @@ class IOMixin(OptimizationProblem, metaclass=ABCMeta):
         return history
 
     @cached
-    def seed(self, ensemble_member):
+    def _default_seed(self, ensemble_member):
         # Call parent class first for default values.
         seed = super().seed(ensemble_member)
 
@@ -257,16 +258,38 @@ class IOMixin(OptimizationProblem, metaclass=ABCMeta):
         for variable in self.dae_variables["free_variables"]:
             variable = variable.name()
             try:
-                s = Timeseries(*self.io.get_timeseries_sec(variable, ensemble_member))
+                times, values = self.io.get_timeseries_sec(variable, ensemble_member)
             except KeyError:
                 pass
             else:
                 if logger.getEffectiveLevel() == logging.DEBUG:
                     logger.debug(f"IOMixin: Seeded free variable {variable}")
-                # A seeding of NaN means no seeding
-                s.values[np.isnan(s.values)] = 0.0
-                seed[variable] = s
+                # A seeding of NaN means no seeding; copy so stored io values are not mutated.
+                seed_values = np.array(values, dtype=np.float64, copy=True)
+                seed_values[np.isnan(seed_values)] = 0.0
+                seed[variable] = Timeseries(times, seed_values)
         return seed
+
+    def seed(self, ensemble_member):
+        return self._default_seed(ensemble_member).copy()
+
+    def read_seed_timeseries(
+        self, path: str | Path, **kwargs
+    ) -> list[dict[str, Timeseries]] | None:
+        """
+        Reads external seed timeseries from ``path`` for each ensemble member.
+
+        Returns a list of ``{variable_name: Timeseries(times_sec, values)}`` dicts
+        (one per ensemble member in the seed file), with timestamps in seconds
+        relative to :py:attr:`io.reference_datetime` and all-``NaN`` series omitted.
+        Returns ``None`` if the file is missing, unreadable, or contains no finite values.
+
+        Subclasses (such as :class:`PIMixin`, :class:`CSVMixin`, :class:`NetCDFMixin`)
+        implement this method for their respective file formats.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement read_seed_timeseries()."
+        )
 
     @cached
     def parameters(self, ensemble_member):

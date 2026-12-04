@@ -5,6 +5,7 @@ import numpy as np
 
 from .goal_programming_mixin import GoalProgrammingMixin
 from .optimization_problem import OptimizationProblem
+from .seed_mixin import SeedMixin
 from .timeseries import Timeseries
 
 logger = logging.getLogger("rtctools")
@@ -26,17 +27,46 @@ class HomotopyMixin(OptimizationProblem):
 
     """
 
+    # Current homotopy parameter value and effective starting value, or None outside optimize().
+    __theta: float | None = None
+    __theta_start: float | None = None
+
     # The fixed input that holds a time-dependent theta, or None.
     __theta_input = None
 
+    @property
+    def homotopy_theta(self) -> float | None:
+        """Current value of the homotopy parameter :math:`\\theta`, or ``None`` outside
+        the homotopy loop."""
+        return self.__theta
+
+    @property
+    def is_first_homotopy_step(self) -> bool:
+        """Return ``True`` when outside the homotopy loop or at its initial step."""
+        if self.__theta is None:
+            return True
+        theta_start = (
+            self.__theta_start
+            if self.__theta_start is not None
+            else self.homotopy_options().get("theta_start", 0.0)
+        )
+        return bool(math.isclose(self.__theta, theta_start))
+
     def seed(self, ensemble_member):
-        seed = super().seed(ensemble_member)
+        seed = super().seed(ensemble_member).copy()
         options = self.homotopy_options()
+        theta_start = (
+            self.__theta_start if self.__theta_start is not None else options["theta_start"]
+        )
 
         # Overwrite the seed only when the results of the latest run are
         # stored within this class. That is, when the GoalProgrammingMixin
         # class is not used or at the first run of the goal programming loop.
-        if self.__theta > options["theta_start"] and getattr(self, "_gp_first_run", True):
+        if (
+            self.__theta is not None
+            and self.__theta > theta_start
+            and getattr(self, "_gp_first_run", True)
+        ):
             for key, result in self.__results[ensemble_member].items():
                 times = self.times(key)
                 if (result.ndim == 1 and len(result) == len(times)) or (
@@ -54,15 +84,11 @@ class HomotopyMixin(OptimizationProblem):
     def parameters(self, ensemble_member):
         parameters = super().parameters(ensemble_member)
 
-        options = self.homotopy_options()
-        try:
+        if self.__theta is not None:
             # Only set the theta if we are in the optimization loop. We want
             # to avoid accidental usage of the parameter value in e.g. pre().
-            # Note that we use a try-except here instead of hasattr, to avoid
-            # explicit name mangling.
+            options = self.homotopy_options()
             parameters[options["homotopy_parameter"]] = self.__theta
-        except AttributeError:
-            pass
 
         return parameters
 
@@ -147,7 +173,7 @@ class HomotopyMixin(OptimizationProblem):
     def dynamic_parameters(self):
         dynamic_parameters = super().dynamic_parameters()
 
-        if self.__theta > 0 and self.__theta_input is None:
+        if self.__theta is not None and self.__theta > 0 and self.__theta_input is None:
             # For theta = 0, we don't mark the homotopy parameter as being dynamic,
             # so that the correct sparsity structure is obtained for the linear model.
             options = self.homotopy_options()
@@ -179,6 +205,8 @@ class HomotopyMixin(OptimizationProblem):
             )
 
         mro = type(self).__mro__
+        if SeedMixin in mro and mro.index(SeedMixin) > mro.index(HomotopyMixin):
+            raise ValueError("SeedMixin must precede HomotopyMixin in the inheritance order.")
         if options["skip_intermediate_priorities"] and (
             GoalProgrammingMixin not in mro[mro.index(HomotopyMixin) :]
         ):
@@ -201,8 +229,17 @@ class HomotopyMixin(OptimizationProblem):
         )
         delta_theta = options["delta_theta_0"]
 
+        theta_start = options["theta_start"]
+        if getattr(self, "using_external_seed", False):
+            seed_opts = getattr(self, "_seed_options", None)
+            if seed_opts is None and hasattr(self, "seed_options"):
+                seed_opts = self.seed_options()
+            if seed_opts is not None and seed_opts.homotopy_theta_start is not None:
+                theta_start = seed_opts.homotopy_theta_start
+
         # Homotopy loop
-        self.__theta = options["theta_start"]
+        self.__theta_start = theta_start
+        self.__theta = theta_start
 
         while self.__theta <= 1.0:
             logger.info(f"Solving with homotopy parameter theta = {self.__theta}.")
@@ -231,7 +268,7 @@ class HomotopyMixin(OptimizationProblem):
                 theta_converged = self.__theta
 
             else:
-                if self.__theta == options["theta_start"]:
+                if self.__theta == self.__theta_start:
                     break
 
                 delta_theta = (self.__theta - theta_converged) / 2

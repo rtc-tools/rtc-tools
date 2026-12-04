@@ -56,13 +56,14 @@ def _string_to_float(string: str | bytes) -> float:
     return float(string)
 
 
-def load(fname, delimiter=",", with_time=False):
+def load(fname, delimiter=",", with_time=False, log_level=logging.ERROR):
     """
     Check delimiter of csv and read contents to an array. Assumes no date-time conversion needed.
 
     :param fname:     Filename.
     :param delimiter: CSV column delimiter.
     :param with_time: Whether the first column is expected to contain time stamps.
+    :param log_level: Logging level used when reporting CSV parsing failures.
 
     :returns: A named numpy array with the contents of the file.
     """
@@ -102,7 +103,9 @@ def load(fname, delimiter=",", with_time=False):
                 np.lib._iotools.ConverterError
             ):  # value does not conform to expected date-time format
                 type, value, traceback = sys.exc_info()
-                logger.error(f"CSVMixin: converter of csv reader failed on {fname}: {value}")
+                logger.log(
+                    log_level, f"CSVMixin: converter of csv reader failed on {fname}: {value}"
+                )
                 raise ValueError(
                     f"CSVMixin: wrong date time or value format in {fname}. "
                     "Should be %Y-%m-%d %H:%M:%S and numerical values everywhere."
@@ -114,7 +117,7 @@ def load(fname, delimiter=",", with_time=False):
         # can occur when delimiter changes after first 1024 bytes of file,
         # or delimiter is not , or ;
         type, value, traceback = sys.exc_info()
-        logger.error(f"CSV: Value reader of csv reader failed on {fname}: {value}")
+        logger.log(log_level, f"CSV: Value reader of csv reader failed on {fname}: {value}")
         raise ValueError(
             f"CSV: could not read all values from {fname}. Used delimiter '{delimiter}'. "
             "Please check delimiter (should be ',' or ';' throughout the file) "

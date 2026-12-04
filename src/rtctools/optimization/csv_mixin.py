@@ -1,6 +1,7 @@
 import logging
 import os
 from datetime import timedelta
+from pathlib import Path
 
 import numpy as np
 
@@ -298,3 +299,99 @@ class CSVMixin(IOMixin):
                 )
         else:
             write_output(0, self._output_folder)
+
+    def _load_single_csv_seed(self, csv_path: Path, delimiter: str) -> dict[str, Timeseries] | None:
+        try:
+            raw = csv.load(
+                str(csv_path), delimiter=delimiter, with_time=True, log_level=logging.WARNING
+            )
+        except Exception as exc:
+            logger.warning(f"CSVMixin: Failed to load seed file '{csv_path}': {exc}. Skipping.")
+            return None
+
+        if raw.dtype.names is None or len(raw.dtype.names) < 2:
+            logger.warning(
+                f"CSVMixin: Seed file '{csv_path}' contains no variable columns. Skipping."
+            )
+            return None
+
+        try:
+            raw_times = np.atleast_1d(raw[raw.dtype.names[0]])
+            times_sec = np.asarray(
+                self.io.datetime_to_sec(raw_times, self.io.reference_datetime),
+                dtype=np.float64,
+            )
+
+            member_dict: dict[str, Timeseries] = {}
+            for key in raw.dtype.names[1:]:
+                arr = np.atleast_1d(np.asarray(raw[key], dtype=np.float64))
+                if np.any(np.isfinite(arr)):
+                    member_dict[key] = Timeseries(times_sec, arr)
+        except Exception as exc:
+            logger.warning(f"CSVMixin: Failed to parse seed file '{csv_path}': {exc}. Skipping.")
+            return None
+
+        return member_dict
+
+    def read_seed_timeseries(
+        self,
+        path: str | Path,
+        *,
+        delimiter: str | None = None,
+        **kwargs,
+    ) -> list[dict[str, Timeseries]] | None:
+        """
+        Reads external seed timeseries from a CSV file (or ensemble subfolders in ensemble mode).
+
+        :param path: Path to a CSV seed file (with or without ``.csv`` extension). In ensemble
+            mode, if ``path`` does not point to a single file directly, per-member CSV files are
+            looked up under ``<path.parent>/<member_name>/<path.name>`` (or
+            ``<path>/<member_name>/<timeseries_export_basename>.csv`` if ``path`` is a directory).
+        :param delimiter: Column delimiter. Defaults to :py:attr:`csv_delimiter`.
+        :returns: A list of ``{variable_name: Timeseries}`` dicts per ensemble member, or
+            ``None`` if the file is missing, unreadable, or contains no finite values.
+        """
+        use_delimiter = self.csv_delimiter if delimiter is None else delimiter
+        seed_path = Path(path)
+
+        # Single CSV file (works in both non-ensemble and ensemble modes, broadcasting to members)
+        csv_path = seed_path if seed_path.suffix else seed_path.with_suffix(".csv")
+        if csv_path.is_file():
+            member_dict = self._load_single_csv_seed(csv_path, use_delimiter)
+            if not member_dict:
+                if member_dict is not None:
+                    logger.warning(
+                        f"CSVMixin: Seed file '{csv_path}' contains no finite values. Skipping."
+                    )
+                return None
+            return [member_dict]
+
+        # Ensemble subfolder layout
+        if self.csv_ensemble_mode and hasattr(self, "_CSVMixin__ensemble"):
+            ensemble_seeds: list[dict[str, Timeseries]] = []
+            for member_name in self.__ensemble["name"]:
+                member_str = str(member_name)
+                if seed_path.is_dir():
+                    member_csv = seed_path / member_str / f"{self.timeseries_export_basename}.csv"
+                else:
+                    member_csv = csv_path.parent / member_str / csv_path.name
+                if not member_csv.is_file():
+                    logger.warning(
+                        f"CSVMixin: Seed file '{member_csv}' does not exist for ensemble "
+                        f"member '{member_str}'. Skipping."
+                    )
+                    return None
+                member_dict = self._load_single_csv_seed(member_csv, use_delimiter)
+                if member_dict is None:
+                    return None
+                ensemble_seeds.append(member_dict)
+
+            if not any(ensemble_seeds):
+                logger.warning(
+                    f"CSVMixin: Seed files for '{seed_path}' contain no finite values. Skipping."
+                )
+                return None
+            return ensemble_seeds
+
+        logger.warning(f"CSVMixin: Seed file '{csv_path}' does not exist. Skipping.")
+        return None

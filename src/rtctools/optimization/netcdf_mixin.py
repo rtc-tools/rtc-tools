@@ -1,8 +1,12 @@
 import logging
 from collections import OrderedDict
+from pathlib import Path
+
+import numpy as np
 
 import rtctools.data.netcdf as netcdf
 from rtctools.optimization.io_mixin import IOMixin
+from rtctools.optimization.timeseries import Timeseries
 
 logger = logging.getLogger("rtctools")
 
@@ -174,3 +178,68 @@ class NetCDFMixin(IOMixin):
                 )
 
         dataset.close()
+
+    def read_seed_timeseries(
+        self, path: str | Path, **kwargs
+    ) -> list[dict[str, Timeseries]] | None:
+        """
+        Reads external seed timeseries from a NetCDF file.
+
+        :param path: Path to the NetCDF seed file (with or without ``.nc`` extension).
+        :returns: A list of ``{variable_name: Timeseries}`` dicts per ensemble member, or
+            ``None`` if the file is missing, unreadable, or contains no finite values.
+        """
+        seed_path = Path(path)
+        nc_path = seed_path if seed_path.suffix else seed_path.with_suffix(".nc")
+        if not nc_path.is_file():
+            logger.warning(f"NetCDFMixin: Seed file '{nc_path}' does not exist. Skipping.")
+            return None
+
+        try:
+            dataset = netcdf.ImportDataset(str(nc_path.parent), nc_path.stem)
+            times = dataset.read_import_times()
+            stations = dataset.read_station_data()
+            timeseries_var_keys = dataset.find_timeseries_variables()
+
+            times_sec = np.asarray(
+                self.io.datetime_to_sec(times, self.io.reference_datetime),
+                dtype=np.float64,
+            )
+
+            ensemble_seeds: list[dict[str, Timeseries]] = [{} for _ in range(dataset.ensemble_size)]
+            for parameter in timeseries_var_keys:
+                has_ensemble_dim = (
+                    dataset.ensemble_member_variable is not None
+                    and dataset.ensemble_member_variable.dimensions[0]
+                    in dataset.variable_dimensions(parameter)
+                )
+                for i, station_id in enumerate(stations.station_ids):
+                    name = self.netcdf_id_to_variable(station_id, parameter)
+                    if has_ensemble_dim:
+                        for member in range(dataset.ensemble_size):
+                            arr = np.asarray(
+                                dataset.read_timeseries_values(i, parameter, member),
+                                dtype=np.float64,
+                            )
+                            if np.any(np.isfinite(arr)):
+                                ensemble_seeds[member][name] = Timeseries(times_sec, arr)
+                    else:
+                        arr = np.asarray(
+                            dataset.read_timeseries_values(i, parameter, 0),
+                            dtype=np.float64,
+                        )
+                        if np.any(np.isfinite(arr)):
+                            ts = Timeseries(times_sec, arr)
+                            for member in range(dataset.ensemble_size):
+                                ensemble_seeds[member][name] = ts
+        except Exception as exc:
+            logger.warning(f"NetCDFMixin: Failed to load seed file '{nc_path}': {exc}. Skipping.")
+            return None
+
+        if not any(ensemble_seeds):
+            logger.warning(
+                f"NetCDFMixin: Seed file '{nc_path}' contains no finite values. Skipping."
+            )
+            return None
+
+        return ensemble_seeds
