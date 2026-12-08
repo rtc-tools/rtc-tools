@@ -10,6 +10,7 @@ from rtctools.optimization.collocated_integrated_optimization_problem import (
     CollocatedIntegratedOptimizationProblem,
 )
 from rtctools.optimization.csv_mixin import CSVMixin
+from rtctools.optimization.goal_programming_mixin import Goal, GoalProgrammingMixin
 from rtctools.optimization.homotopy_mixin import HomotopyMixin
 from rtctools.optimization.io_mixin import IOMixin
 from rtctools.optimization.modelica_mixin import ModelicaMixin
@@ -596,3 +597,143 @@ class TestSeedMixinEndToEnd(TestCase):
         self.assertFalse(problem.optimize())
         self.assertEqual(problem.solve_count, 1)
         self.assertTrue(problem.using_external_seed)
+
+
+class _StateAtGoal(Goal):
+    function_range = (-10.0, 10.0)
+    target_min = 0.0
+
+    def __init__(self, t, priority):
+        self.t = t
+        self.priority = priority
+
+    def function(self, optimization_problem, ensemble_member):
+        return optimization_problem.state_at("x", self.t, ensemble_member)
+
+
+class _SeededGPModel(
+    SeedMixin,
+    GoalProgrammingMixin,
+    ModelicaMixin,
+    CollocatedIntegratedOptimizationProblem,
+):
+    def __init__(self, seed_data):
+        self._seed_data = seed_data
+        self.seed_trace = []
+        super().__init__(
+            input_folder=data_path(),
+            output_folder=data_path(),
+            model_folder=data_path(),
+            model_name="ModelHomotopyParameter",
+        )
+
+    def seed_options(self) -> SeedOptions:
+        return SeedOptions(seed_timeseries="dummy.xml")
+
+    def read_seed_timeseries(self, path, **kwargs):
+        return self._seed_data
+
+    def parameters(self, ensemble_member):
+        # A model written for homotopy is solved directly with its homotopy parameter at 1.0.
+        parameters = super().parameters(ensemble_member)
+        parameters["theta"] = 1.0
+        return parameters
+
+    def times(self, variable=None):
+        return np.linspace(0.0, 1.0, 11)
+
+    def goals(self):
+        return [_StateAtGoal(0.5, priority=1), _StateAtGoal(1.0, priority=2)]
+
+    def seed(self, ensemble_member):
+        seed = super().seed(ensemble_member)
+        x_seed = seed["x"]
+        x_values = x_seed.values if isinstance(x_seed, Timeseries) else x_seed
+        self.seed_trace.append((self._gp_first_run, np.array(x_values, dtype=np.float64)))
+        return seed
+
+    def compiler_options(self):
+        compiler_options = super().compiler_options()
+        compiler_options["cache"] = False
+        compiler_options["library_folders"] = []
+        return compiler_options
+
+
+class TestSeedMixinAdditionalEdgeCases(TestCase):
+    def test_goal_programming_uses_external_seed_for_first_priority_only(self):
+        t = np.linspace(0.0, 1.0, 11)
+        problem = _SeededGPModel(
+            seed_data=[
+                {"x": Timeseries(t, np.full_like(t, 0.123)), "u": Timeseries(t, np.zeros_like(t))}
+            ]
+        )
+        self.assertTrue(problem.optimize())
+        self.assertTrue(problem.using_external_seed)
+
+        first_priority = [x for first_run, x in problem.seed_trace if first_run]
+        later_priorities = [x for first_run, x in problem.seed_trace if not first_run]
+        self.assertTrue(first_priority)
+        self.assertTrue(later_priorities)
+        for x in first_priority:
+            np.testing.assert_allclose(x, 0.123)
+        # Later priorities are seeded with the previous priority's results (x(0) = 1.1)
+        for x in later_priorities:
+            self.assertFalse(np.allclose(x, 0.123))
+
+    def test_ensemble_broadcasting_and_per_member_seeds(self):
+        single_member_seed = [{"x": Timeseries(np.array([0.0, 3600.0]), np.array([1.5, 2.5]))}]
+        problem_single = _DummySeedProblem(
+            seed_options=SeedOptions(seed_timeseries="s.xml"),
+            seed_map={"s.xml": single_member_seed},
+        )
+        problem_single.pre()
+        self.assertAlmostEqual(problem_single.seed_timeseries(0)["x"].values[0], 1.5, 1e-12)
+        # Member 1 uses member 0 when the seed file has only 1 member
+        self.assertAlmostEqual(problem_single.seed_timeseries(1)["x"].values[0], 1.5, 1e-12)
+
+        two_member_seed = [
+            {"x": Timeseries(np.array([0.0, 3600.0]), np.array([1.0, 2.0]))},
+            {"x": Timeseries(np.array([0.0, 3600.0]), np.array([5.0, 6.0]))},
+        ]
+        problem_multi = _DummySeedProblem(
+            seed_options=SeedOptions(seed_timeseries="m.xml"),
+            seed_map={"m.xml": two_member_seed},
+        )
+        problem_multi.pre()
+        self.assertAlmostEqual(problem_multi.seed_timeseries(0)["x"].values[0], 1.0, 1e-12)
+        self.assertAlmostEqual(problem_multi.seed_timeseries(1)["x"].values[0], 5.0, 1e-12)
+
+    def test_non_equidistant_grid_merge(self):
+        target_times = np.array([0.0, 600.0, 1800.0, 5400.0, 9000.0])
+        seed_ts = Timeseries(np.array([0.0, 1800.0, 7200.0]), np.array([0.0, 3.0, 9.0]))
+        default_vals = np.full(len(target_times), -1.0)
+
+        merged = SeedMixin._merge_timeseries(
+            target_times, seed_ts, default_vals, tail_extrapolation="hold_last"
+        )
+        # t=0 -> 0.0; t=600 -> 1/3 * 3.0 = 1.0; t=1800 -> 3.0;
+        # t=5400 -> 3.0 + (3600/5400)*(9.0-3.0) = 7.0; t=9000 -> hold_last 9.0
+        np.testing.assert_allclose(merged, [0.0, 1.0, 3.0, 7.0, 9.0])
+
+    def test_missing_read_seed_timeseries_method_raises_only_when_configured(self):
+        class _NoReaderProblem(SeedMixin, OptimizationProblem):
+            def __init__(self, opts):
+                self._opts = opts
+
+            def pre(self):
+                super().pre()
+
+            def seed_options(self) -> SeedOptions:
+                return self._opts
+
+        _NoReaderProblem.__abstractmethods__ = frozenset()
+
+        # Disabled seeding does not call read_seed_timeseries()
+        p_disabled = _NoReaderProblem(SeedOptions(seed_timeseries=None))
+        p_disabled.pre()
+        self.assertFalse(p_disabled.using_external_seed)
+
+        # Enabled seeding without reader raises NotImplementedError
+        p_enabled = _NoReaderProblem(SeedOptions(seed_timeseries="seed.xml"))
+        with self.assertRaises(NotImplementedError):
+            p_enabled.pre()
