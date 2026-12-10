@@ -1,9 +1,14 @@
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import defusedxml.ElementTree as DefusedElementTree
+import numpy as np
 
 import rtctools.data.pi as pi
 import rtctools.data.rtc as rtc
 from rtctools.optimization.io_mixin import IOMixin
+from rtctools.optimization.timeseries import Timeseries
 
 logger = logging.getLogger("rtctools")
 
@@ -284,3 +289,159 @@ class PIMixin(IOMixin):
         )
         self.__timeseries_import.set_unit(variable, unit, 0)
         self.__timeseries_export.set_unit(variable, unit, 0)
+
+    def _extract_xml_seed_series(
+        self, xml_path: Path, pi_ts: pi.Timeseries
+    ) -> list[dict[str, Timeseries]] | None:
+        xml_root = DefusedElementTree.parse(str(xml_path)).getroot()
+        ensemble_seeds: list[dict[str, Timeseries]] = [{} for _ in range(pi_ts.ensemble_size)]
+        dt = pi_ts.dt
+
+        for series in xml_root.findall("pi:series", pi.ns):
+            header = series.find("pi:header", pi.ns)
+            variable = self.__data_config.variable(header)
+            miss_val = float(header.find("pi:missVal", pi.ns).text)
+
+            start_el = header.find("pi:startDate", pi.ns)
+            end_el = header.find("pi:endDate", pi.ns)
+            start_dt = datetime.strptime(
+                f"{start_el.get('date')} {start_el.get('time')}", "%Y-%m-%d %H:%M:%S"
+            )
+            end_dt = datetime.strptime(
+                f"{end_el.get('date')} {end_el.get('time')}", "%Y-%m-%d %H:%M:%S"
+            )
+
+            el_member = header.find("pi:ensembleMemberIndex", pi.ns)
+            if pi_ts.contains_ensemble:
+                members = (
+                    [int(el_member.text)]
+                    if el_member is not None
+                    else list(range(pi_ts.ensemble_size))
+                )
+            else:
+                members = [0]
+
+            events = series.findall("pi:event", pi.ns)
+            if dt is not None:
+                n_values = int(round((end_dt - start_dt).total_seconds() / dt.total_seconds())) + 1
+                if n_values < 1 or start_dt + (n_values - 1) * dt != end_dt:
+                    logger.warning(
+                        f"PIMixin: Seed file '{xml_path}' variable '{variable}' has "
+                        "inconsistent startDate/endDate/timeStep. Skipping."
+                    )
+                    return None
+                series_dts = [start_dt + i * dt for i in range(n_values)]
+                dt_to_idx = {t: i for i, t in enumerate(series_dts)}
+                arr = np.full(n_values, np.nan, dtype=np.float64)
+                seen: set[datetime] = set()
+                for ev in events:
+                    ev_dt = datetime.strptime(
+                        f"{ev.get('date')} {ev.get('time')}", "%Y-%m-%d %H:%M:%S"
+                    )
+                    if ev_dt not in dt_to_idx or ev_dt in seen:
+                        logger.warning(
+                            f"PIMixin: Seed file '{xml_path}' variable '{variable}' has "
+                            f"misaligned or duplicate event timestamp '{ev_dt}'. Skipping."
+                        )
+                        return None
+                    seen.add(ev_dt)
+                    val = float(ev.get("value"))
+                    arr[dt_to_idx[ev_dt]] = np.nan if val == miss_val else val
+            else:
+                ev_map: dict[datetime, float] = {}
+                for ev in events:
+                    ev_dt = datetime.strptime(
+                        f"{ev.get('date')} {ev.get('time')}", "%Y-%m-%d %H:%M:%S"
+                    )
+                    if ev_dt < start_dt or ev_dt > end_dt or ev_dt in ev_map:
+                        logger.warning(
+                            f"PIMixin: Seed file '{xml_path}' variable '{variable}' has "
+                            f"out-of-range or duplicate event timestamp '{ev_dt}'. Skipping."
+                        )
+                        return None
+                    val = float(ev.get("value"))
+                    ev_map[ev_dt] = np.nan if val == miss_val else val
+                series_dts = sorted(ev_map.keys())
+                arr = np.array([ev_map[t] for t in series_dts], dtype=np.float64)
+
+            if np.any(np.isfinite(arr)):
+                series_times_sec = np.asarray(
+                    self.io.datetime_to_sec(series_dts, self.io.reference_datetime),
+                    dtype=np.float64,
+                )
+                ts = Timeseries(series_times_sec, arr)
+                for member in members:
+                    ensemble_seeds[member][variable] = ts
+
+        return ensemble_seeds
+
+    def read_seed_timeseries(
+        self,
+        path: str | Path,
+        *,
+        binary: bool | None = None,
+        pi_validate_times: bool = False,
+        **kwargs,
+    ) -> list[dict[str, Timeseries]] | None:
+        """
+        Reads external seed timeseries from a PI-XML file.
+
+        :param path: Path to the PI-XML seed file (with or without ``.xml`` extension).
+        :param binary: Whether the PI timeseries uses a companion binary file. Defaults to
+            :py:attr:`pi_binary_timeseries`.
+        :param pi_validate_times: Whether to enforce strict PI timestamp validation.
+            Defaults to ``False``.
+        :returns: A list of ``{variable_name: Timeseries}`` dicts per ensemble member, or
+            ``None`` if the file is missing, unreadable, or contains no finite values.
+        """
+        seed_path = Path(path)
+        xml_path = (
+            seed_path if seed_path.suffix or not seed_path.name else seed_path.with_suffix(".xml")
+        )
+        if not xml_path.is_file():
+            logger.warning(f"PIMixin: Seed file '{xml_path}' does not exist. Skipping.")
+            return None
+
+        use_binary = self.pi_binary_timeseries if binary is None else binary
+        try:
+            pi_ts = pi.Timeseries(
+                self.__data_config,
+                str(xml_path.parent),
+                xml_path.stem,
+                binary=use_binary,
+                pi_validate_times=pi_validate_times,
+            )
+            if use_binary:
+                times_sec = np.asarray(
+                    self.io.datetime_to_sec(pi_ts.times, self.io.reference_datetime),
+                    dtype=np.float64,
+                )
+                ensemble_seeds: list[dict[str, Timeseries]] = []
+                for member in range(pi_ts.ensemble_size):
+                    member_dict: dict[str, Timeseries] = {}
+                    for variable, values in pi_ts.items(member):
+                        arr = np.asarray(values, dtype=np.float64)
+                        if len(arr) != len(times_sec):
+                            logger.warning(
+                                f"PIMixin: Seed file '{xml_path}' variable '{variable}' has "
+                                f"{len(arr)} sample(s) for {len(times_sec)} timestamp(s). "
+                                "Skipping."
+                            )
+                            return None
+                        if np.any(np.isfinite(arr)):
+                            member_dict[variable] = Timeseries(times_sec, arr)
+                    ensemble_seeds.append(member_dict)
+            else:
+                extracted = self._extract_xml_seed_series(xml_path, pi_ts)
+                if extracted is None:
+                    return None
+                ensemble_seeds = extracted
+        except Exception as exc:
+            logger.warning(f"PIMixin: Failed to load seed file '{xml_path}': {exc}. Skipping.")
+            return None
+
+        if not any(ensemble_seeds):
+            logger.warning(f"PIMixin: Seed file '{xml_path}' contains no finite values. Skipping.")
+            return None
+
+        return ensemble_seeds

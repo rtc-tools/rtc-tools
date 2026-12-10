@@ -2,6 +2,7 @@ import bisect
 import logging
 import warnings
 from abc import ABCMeta, abstractmethod
+from pathlib import Path
 
 import casadi as ca
 import numpy as np
@@ -267,6 +268,24 @@ class IOMixin(OptimizationProblem, metaclass=ABCMeta):
                 s.values[np.isnan(s.values)] = 0.0
                 seed[variable] = s
         return seed
+
+    def read_seed_timeseries(
+        self, path: str | Path, **kwargs
+    ) -> list[dict[str, Timeseries]] | None:
+        """
+        Reads external seed timeseries from ``path`` for each ensemble member.
+
+        Returns a list of ``{variable_name: Timeseries(times_sec, values)}`` dicts
+        (one per ensemble member in the seed file), with timestamps in seconds
+        relative to :py:attr:`io.reference_datetime` and all-``NaN`` series omitted.
+        Returns ``None`` if the file is missing, unreadable, or contains no finite values.
+
+        Subclasses (such as :class:`PIMixin`, :class:`CSVMixin`, :class:`NetCDFMixin`)
+        implement this method for their respective file formats.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement read_seed_timeseries()."
+        )
 
     @cached
     def parameters(self, ensemble_member):
