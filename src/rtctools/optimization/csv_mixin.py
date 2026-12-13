@@ -207,6 +207,8 @@ class CSVMixin(IOMixin):
                 delimiter=self.csv_delimiter,
                 with_time=True,
             )
+            # A file with a single row loads as a zero-dimensional array.
+            data = np.atleast_1d(data)
             times = data[data.dtype.names[0]]
             values = {key: np.asarray(data[key], dtype=np.float64) for key in data.dtype.names[1:]}
             timeseries.append((times, values))
@@ -288,3 +290,18 @@ class CSVMixin(IOMixin):
                 )
         else:
             write_output(0, self._output_folder)
+
+    def read_seed_timeseries(self, basename):
+        # Call parent class first for default behaviour.
+        seeds = super().read_seed_timeseries(basename)
+
+        try:
+            timeseries = self.__read_timeseries(basename)
+        except FileNotFoundError:
+            return seeds
+
+        for member, (times, member_timeseries) in enumerate(timeseries):
+            times = self.io.datetime_to_sec(times, self.io.reference_datetime)
+            for variable, values in member_timeseries.items():
+                seeds[member][variable] = Timeseries(times, values)
+        return seeds

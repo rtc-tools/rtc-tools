@@ -133,6 +133,7 @@ def run_optimization_problem(
             "LinearizedOrderGoalProgrammingMixin",
             "SinglePassGoalProgrammingMixin",
             "GoalProgrammingMixin",
+            "SeedMixin",
             "PIMixin",
             "CSVMixin",
             "IOMixin",

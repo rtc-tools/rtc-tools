@@ -4,6 +4,7 @@ from datetime import timedelta
 import rtctools.data.pi as pi
 import rtctools.data.rtc as rtc
 from rtctools.optimization.io_mixin import IOMixin
+from rtctools.optimization.timeseries import Timeseries
 
 logger = logging.getLogger("rtctools")
 
@@ -284,3 +285,24 @@ class PIMixin(IOMixin):
         )
         self.__timeseries_import.set_unit(variable, unit, 0)
         self.__timeseries_export.set_unit(variable, unit, 0)
+
+    def read_seed_timeseries(self, basename):
+        # Call parent class first for default behaviour.
+        seeds = super().read_seed_timeseries(basename)
+
+        try:
+            timeseries = pi.Timeseries(
+                self.__data_config,
+                self._input_folder,
+                basename,
+                binary=self.pi_binary_timeseries,
+                pi_validate_times=self.pi_validate_timeseries,
+            )
+        except FileNotFoundError:
+            return seeds
+
+        times = self.io.datetime_to_sec(timeseries.times, self.io.reference_datetime)
+        for member in range(timeseries.ensemble_size):
+            for variable, values in timeseries.items(member):
+                seeds[member][variable] = Timeseries(times, values)
+        return seeds
