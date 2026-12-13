@@ -104,29 +104,15 @@ class CSVMixin(IOMixin):
 
             logger.debug("CSVMixin: Read ensemble description")
 
-            for ensemble_member_index, ensemble_member_name in enumerate(self.__ensemble["name"]):
-                _timeseries = csv.load(
-                    os.path.join(
-                        self._input_folder,
-                        ensemble_member_name,
-                        self.timeseries_import_basename + ".csv",
-                    ),
-                    delimiter=self.csv_delimiter,
-                    with_time=True,
-                )
-                self.__timeseries_times = _timeseries[_timeseries.dtype.names[0]]
+        timeseries = self.__read_timeseries(self.timeseries_import_basename)
+        for ensemble_member_index, (times, member_timeseries) in enumerate(timeseries):
+            self.__timeseries_times = times
+            self.io.reference_datetime = times[0]
+            for key, values in member_timeseries.items():
+                self.io.set_timeseries(key, times, values, ensemble_member_index)
+        logger.debug("CSVMixin: Read timeseries")
 
-                self.io.reference_datetime = self.__timeseries_times[0]
-
-                for key in _timeseries.dtype.names[1:]:
-                    self.io.set_timeseries(
-                        key,
-                        self.__timeseries_times,
-                        np.asarray(_timeseries[key], dtype=np.float64),
-                        ensemble_member_index,
-                    )
-            logger.debug("CSVMixin: Read timeseries")
-
+        if self.csv_ensemble_mode:
             for ensemble_member_index, ensemble_member_name in enumerate(self.__ensemble["name"]):
                 try:
                     _parameters = csv.load(
@@ -162,21 +148,6 @@ class CSVMixin(IOMixin):
                 self.__initial_state.append(AliasDict(self.alias_relation, _initial_state))
             logger.debug("CSVMixin: Read initial state.")
         else:
-            _timeseries = csv.load(
-                os.path.join(self._input_folder, self.timeseries_import_basename + ".csv"),
-                delimiter=self.csv_delimiter,
-                with_time=True,
-            )
-            self.__timeseries_times = _timeseries[_timeseries.dtype.names[0]]
-
-            self.io.reference_datetime = self.__timeseries_times[0]
-
-            for key in _timeseries.dtype.names[1:]:
-                self.io.set_timeseries(
-                    key, self.__timeseries_times, np.asarray(_timeseries[key], dtype=np.float64)
-                )
-            logger.debug("CSVMixin: Read timeseries.")
-
             try:
                 _parameters = csv.load(
                     os.path.join(self._input_folder, self.csv_parameters_basename + ".csv"),
@@ -221,6 +192,25 @@ class CSVMixin(IOMixin):
                             f"{times[i + 1]} is not the same as the time step(s) before. "
                             "Set csv_equidistant = False if this is intended."
                         )
+
+    def __read_timeseries(self, basename):
+        """Returns a list with one ``(times, {variable: values})`` tuple per ensemble member."""
+        if self.csv_ensemble_mode:
+            folders = [os.path.join(self._input_folder, name) for name in self.__ensemble["name"]]
+        else:
+            folders = [self._input_folder]
+
+        timeseries = []
+        for folder in folders:
+            data = csv.load(
+                os.path.join(folder, basename + ".csv"),
+                delimiter=self.csv_delimiter,
+                with_time=True,
+            )
+            times = data[data.dtype.names[0]]
+            values = {key: np.asarray(data[key], dtype=np.float64) for key in data.dtype.names[1:]}
+            timeseries.append((times, values))
+        return timeseries
 
     def ensemble_member_probability(self, ensemble_member):
         if self.csv_ensemble_mode:
