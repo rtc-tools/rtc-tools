@@ -3,6 +3,7 @@ from collections import OrderedDict
 
 import rtctools.data.netcdf as netcdf
 from rtctools.optimization.io_mixin import IOMixin
+from rtctools.optimization.timeseries import Timeseries
 
 logger = logging.getLogger("rtctools")
 
@@ -170,3 +171,21 @@ class NetCDFMixin(IOMixin):
                 )
 
         dataset.close()
+
+    def read_seed_timeseries(self, basename):
+        # Call parent class first for default behaviour
+        seeds = super().read_seed_timeseries(basename)
+
+        try:
+            dataset = netcdf.ImportDataset(self._input_folder, basename)
+        except FileNotFoundError:
+            return seeds
+
+        times = self.io.datetime_to_sec(
+            dataset.read_import_times(validate_times=True), self.io.reference_datetime
+        )
+        timeseries = self.__read_timeseries(dataset, dataset.read_station_data())
+        for member, member_timeseries in enumerate(timeseries):
+            for variable, values in member_timeseries.items():
+                seeds[member][variable] = Timeseries(times, values)
+        return seeds
