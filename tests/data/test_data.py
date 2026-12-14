@@ -87,6 +87,16 @@ class TestPI(TestCase):
             with self.assertRaisesRegex(ValueError, "ends before all values"):
                 pi.Timeseries(self.data_config, folder, "timeseries_import", binary=True)
 
+    def test_time_step_not_positive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(data_path(), "timeseries_import.xml").read_text()
+            pathlib.Path(folder, "timeseries_import.xml").write_text(
+                xml.replace('multiplier="3600"', 'multiplier="0"')
+            )
+
+            with self.assertRaisesRegex(Exception, "must be a positive integer"):
+                pi.Timeseries(self.data_config, folder, "timeseries_import", binary=False)
+
     def test_ensemble(self):
         timeseries = pi.Timeseries(
             self.data_config, data_path(), "timeseries_import_ensemble", binary=False

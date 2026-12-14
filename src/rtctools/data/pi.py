@@ -717,7 +717,10 @@ class Timeseries:
     def __parse_time_step(self, el):
         # Parse a PI time step element.
         if el.get("unit") == "second":
-            return datetime.timedelta(seconds=int(el.get("multiplier")))
+            multiplier = int(el.get("multiplier"))
+            if multiplier <= 0:
+                raise ValueError("Time step multiplier must be positive.")
+            return datetime.timedelta(seconds=multiplier)
         elif el.get("unit") == "nonequidistant":
             return None
         else:
