@@ -74,3 +74,13 @@ class TestCSV(TestCase):
 
             with self.assertRaisesRegex(ValueError, "no data rows"):
                 csv.load(fname, with_time=True)
+
+    def test_validate_times(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fname = os.path.join(folder, "timeseries_import.csv")
+            with open(fname, "w") as f:
+                f.write("time,x\n2013-05-19 23:00:00,1.0\n2013-05-19 22:00:00,2.0\n")
+
+            csv.load(fname, with_time=True)
+            with self.assertRaisesRegex(ValueError, "strictly increasing"):
+                csv.load(fname, with_time=True, validate_times=True)
