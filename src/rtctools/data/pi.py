@@ -585,9 +585,13 @@ class Timeseries:
 
                 if self.__binary:
                     if f is not None:
-                        self.__values[ensemble_member][variable] = np.fromfile(
-                            f, count=n_values, dtype=self.__pi_dtype
-                        )
+                        values = np.fromfile(f, count=n_values, dtype=self.__pi_dtype)
+                        if len(values) < n_values:
+                            raise ValueError(
+                                f"PI: {self.binary_path} ends before all values of "
+                                f"variable {variable} are read."
+                            )
+                        self.__values[ensemble_member][variable] = values
                     else:
                         self.__values[ensemble_member][variable] = np.empty(
                             n_values, dtype=self.__internal_dtype
