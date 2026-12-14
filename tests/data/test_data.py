@@ -1,5 +1,6 @@
 import datetime
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -75,6 +76,26 @@ class TestPI(TestCase):
         self.assertEqual(ts_copy.get("S")[2], 2.0)
         output_file = ts_copy.output_binary_path(output_filename="timeseries_import_copy")
         self.assertEqual(pathlib.Path(output_file).name, "timeseries_import_copy.bin")
+
+    def test_truncated_binary_timeseries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for ext in [".xml", ".bin"]:
+                shutil.copy(pathlib.Path(data_path(), "timeseries_import" + ext), folder)
+            with open(pathlib.Path(folder, "timeseries_import.bin"), "r+b") as f:
+                f.truncate(40)
+
+            with self.assertRaisesRegex(ValueError, "ends before all values"):
+                pi.Timeseries(self.data_config, folder, "timeseries_import", binary=True)
+
+    def test_time_step_not_positive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(data_path(), "timeseries_import.xml").read_text()
+            pathlib.Path(folder, "timeseries_import.xml").write_text(
+                xml.replace('multiplier="3600"', 'multiplier="0"')
+            )
+
+            with self.assertRaisesRegex(Exception, "must be a positive integer"):
+                pi.Timeseries(self.data_config, folder, "timeseries_import", binary=False)
 
     def test_ensemble(self):
         timeseries = pi.Timeseries(

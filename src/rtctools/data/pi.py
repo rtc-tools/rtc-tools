@@ -585,9 +585,13 @@ class Timeseries:
 
                 if self.__binary:
                     if f is not None:
-                        self.__values[ensemble_member][variable] = np.fromfile(
-                            f, count=n_values, dtype=self.__pi_dtype
-                        )
+                        values = np.fromfile(f, count=n_values, dtype=self.__pi_dtype)
+                        if len(values) < n_values:
+                            raise ValueError(
+                                f"PI: {self.binary_path} ends before all values of "
+                                f"variable {variable} are read."
+                            )
+                        self.__values[ensemble_member][variable] = values
                     else:
                         self.__values[ensemble_member][variable] = np.empty(
                             n_values, dtype=self.__internal_dtype
@@ -713,7 +717,10 @@ class Timeseries:
     def __parse_time_step(self, el):
         # Parse a PI time step element.
         if el.get("unit") == "second":
-            return datetime.timedelta(seconds=int(el.get("multiplier")))
+            multiplier = int(el.get("multiplier"))
+            if multiplier <= 0:
+                raise ValueError("Time step multiplier must be positive.")
+            return datetime.timedelta(seconds=multiplier)
         elif el.get("unit") == "nonequidistant":
             return None
         else:
