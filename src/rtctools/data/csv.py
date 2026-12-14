@@ -64,7 +64,8 @@ def load(fname, delimiter=",", with_time=False):
     :param delimiter: CSV column delimiter.
     :param with_time: Whether the first column is expected to contain time stamps.
 
-    :returns: A named numpy array with the contents of the file.
+    :returns: A named numpy array with the contents of the file. With ``with_time``, the
+              array has at least one dimension.
     """
     c = {}
     if with_time:
@@ -97,7 +98,7 @@ def load(fname, delimiter=",", with_time=False):
                 data = np.genfromtxt(
                     fname, delimiter=delimiter, deletechars="", dtype=None, names=True, converters=c
                 )
-                return _boolean_to_nan(data, fname)
+                data = _boolean_to_nan(data, fname)
             except (
                 np.lib._iotools.ConverterError
             ):  # value does not conform to expected date-time format
@@ -109,7 +110,7 @@ def load(fname, delimiter=",", with_time=False):
                 )
         else:
             data = np.genfromtxt(fname, delimiter=delimiter, deletechars="", dtype=None, names=True)
-            return _boolean_to_nan(data, fname)
+            data = _boolean_to_nan(data, fname)
     except ValueError:
         # can occur when delimiter changes after first 1024 bytes of file,
         # or delimiter is not , or ;
@@ -120,6 +121,13 @@ def load(fname, delimiter=",", with_time=False):
             "Please check delimiter (should be ',' or ';' throughout the file) "
             "and if all values are numbers."
         )
+
+    if with_time:
+        if data.size == 0:
+            raise ValueError(f"CSV: {fname} contains no data rows.")
+        # A file with one data row gives a 0-d array.
+        data = np.atleast_1d(data)
+    return data
 
 
 def save(fname, data, delimiter=",", with_time=False):
