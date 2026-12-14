@@ -64,21 +64,16 @@ class NetCDFMixin(IOMixin):
         self.__timeseries_import = dataset
 
         # store the import times
-        times = self.__timeseries_times = dataset.read_import_times()
+        times = self.__timeseries_times = dataset.read_import_times(
+            validate_times=self.netcdf_validate_timeseries
+        )
         self.io.reference_datetime = self.__timeseries_times[0]
 
-        # Timestamp check
         self.__dt = times[1] - times[0] if len(times) >= 2 else 0
         for i in range(len(times) - 1):
             if times[i + 1] - times[i] != self.__dt:
                 self.__dt = None
                 break
-
-        if self.netcdf_validate_timeseries:
-            # check if strictly increasing
-            for i in range(len(times) - 1):
-                if times[i] >= times[i + 1]:
-                    raise Exception("NetCDFMixin: Time stamps must be strictly increasing.")
 
         # store the station data for later use
         self.__stations = dataset.read_station_data()
