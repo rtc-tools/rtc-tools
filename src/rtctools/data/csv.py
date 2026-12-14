@@ -56,17 +56,22 @@ def _string_to_float(string: str | bytes) -> float:
     return float(string)
 
 
-def load(fname, delimiter=",", with_time=False):
+def load(fname, delimiter=",", with_time=False, validate_times=False):
     """
     Check delimiter of csv and read contents to an array. Assumes no date-time conversion needed.
 
-    :param fname:     Filename.
-    :param delimiter: CSV column delimiter.
-    :param with_time: Whether the first column is expected to contain time stamps.
+    :param fname:          Filename.
+    :param delimiter:      CSV column delimiter.
+    :param with_time:      Whether the first column is expected to contain time stamps.
+    :param validate_times: Whether to check that the time stamps are strictly increasing.
+                           Requires ``with_time``.
 
     :returns: A named numpy array with the contents of the file. With ``with_time``, the
               array has at least one dimension.
     """
+    if validate_times and not with_time:
+        raise ValueError("CSV: validate_times requires with_time.")
+
     c = {}
     if with_time:
         c.update({0: _string_to_datetime})
@@ -127,6 +132,10 @@ def load(fname, delimiter=",", with_time=False):
             raise ValueError(f"CSV: {fname} contains no data rows.")
         # A file with one data row gives a 0-d array.
         data = np.atleast_1d(data)
+        if validate_times:
+            times = data[data.dtype.names[0]]
+            if np.any(times[1:] <= times[:-1]):
+                raise ValueError(f"CSV: Time stamps in {fname} must be strictly increasing.")
     return data
 
 

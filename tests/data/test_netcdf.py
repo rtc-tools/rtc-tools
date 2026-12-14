@@ -1,6 +1,7 @@
 import inspect
 import logging
 import os
+import shutil
 from copy import deepcopy
 from datetime import datetime, timedelta
 from tempfile import TemporaryDirectory
@@ -230,6 +231,35 @@ class TestImportDataset(TestCase):
         for file_key in file_associations[func_name]:
             logging.debug(f"testing file '{filepaths[file_key]}' in '{func_name}'")
             self._subtest_read_times(file_key)
+
+    def test_read_times_not_increasing(self):
+        with TemporaryDirectory() as directory:
+            basename = filepaths[0]
+            path = shutil.copy(os.path.join(data_path(), basename + ".nc"), directory)
+            with Dataset(path, "r+") as nc:
+                nc["time"][1] = nc["time"][0]
+
+            dataset = netcdf.ImportDataset(directory, basename)
+            try:
+                dataset.read_import_times()
+                with self.assertRaisesRegex(ValueError, "strictly increasing"):
+                    dataset.read_import_times(validate_times=True)
+            finally:
+                dataset._ImportDataset__dataset.close()
+
+    def test_read_times_missing(self):
+        with TemporaryDirectory() as directory:
+            basename = filepaths[0]
+            path = shutil.copy(os.path.join(data_path(), basename + ".nc"), directory)
+            with Dataset(path, "r+") as nc:
+                nc["time"][1] = np.ma.masked
+
+            dataset = netcdf.ImportDataset(directory, basename)
+            try:
+                with self.assertRaisesRegex(ValueError, "must not be missing"):
+                    dataset.read_import_times(validate_times=True)
+            finally:
+                dataset._ImportDataset__dataset.close()
 
     def test_find_timeseries_variables(self):
         files = (

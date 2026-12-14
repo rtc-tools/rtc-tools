@@ -56,6 +56,7 @@ class CSVMixin(IOMixin):
             os.path.join(self._input_folder, self.timeseries_import_basename + ".csv"),
             delimiter=self.csv_delimiter,
             with_time=True,
+            validate_times=self.csv_validate_timeseries,
         )
         self.__timeseries_times = _timeseries[_timeseries.dtype.names[0]]
 
@@ -99,13 +100,6 @@ class CSVMixin(IOMixin):
                     f"CSVMixin: Entry {collision} in initial_state.csv conflicts with "
                     "timeseries_import.csv"
                 )
-
-        # Timestamp check
-        if self.csv_validate_timeseries:
-            times = self.__timeseries_times
-            for i in range(len(times) - 1):
-                if times[i] >= times[i + 1]:
-                    raise Exception("CSVMixin: Time stamps must be strictly increasing.")
 
         times = self.__timeseries_times
         dt = times[1] - times[0]

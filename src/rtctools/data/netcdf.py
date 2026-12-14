@@ -161,11 +161,11 @@ class ImportDataset:
 
         return None
 
-    def read_import_times(self) -> np.ndarray:
+    def read_import_times(self, validate_times: bool = False) -> np.ndarray:
         """
         Reads the import times in the time variable of the dataset.
 
-        :param time_variable: The time variable containing input times
+        :param validate_times: Whether to check that the times are present and strictly increasing.
         :return: an array containing the input times as datetime objects
         """
         time_values = self.__time_variable[:]
@@ -175,7 +175,15 @@ class ImportDataset:
         except AttributeError:
             time_calendar = "gregorian"
 
-        return num2date(time_values, units=time_unit, calendar=time_calendar)
+        times = num2date(time_values, units=time_unit, calendar=time_calendar)
+        if validate_times:
+            if np.ma.is_masked(times):
+                raise ValueError(f"Time stamps in file {self.__filename} must not be missing.")
+            if np.any(times[1:] <= times[:-1]):
+                raise ValueError(
+                    f"Time stamps in file {self.__filename} must be strictly increasing."
+                )
+        return times
 
     def read_station_data(self) -> Stations:
         return Stations(self.__dataset, self.__station_variable)
