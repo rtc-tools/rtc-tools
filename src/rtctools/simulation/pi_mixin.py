@@ -102,14 +102,7 @@ class PIMixin(IOMixin):
             make_new_file=True,
         )
 
-        # Convert timeseries timestamps to seconds since t0 for internal use
         timeseries_import_times = self.__timeseries_import.times
-
-        # Timestamp check
-        if self.pi_validate_timeseries:
-            for i in range(len(timeseries_import_times) - 1):
-                if timeseries_import_times[i] >= timeseries_import_times[i + 1]:
-                    raise ValueError("PIMixin: Time stamps must be strictly increasing.")
 
         # Check if the timeseries are equidistant
         dt = timeseries_import_times[1] - timeseries_import_times[0]

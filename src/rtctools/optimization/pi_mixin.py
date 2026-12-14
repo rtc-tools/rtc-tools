@@ -100,26 +100,7 @@ class PIMixin(IOMixin):
             make_new_file=True,
         )
 
-        # Convert timeseries timestamps to seconds since t0 for internal use
         timeseries_import_times = self.__timeseries_import.times
-
-        # Timestamp check
-        if self.pi_validate_timeseries:
-            for i in range(len(timeseries_import_times) - 1):
-                if timeseries_import_times[i] >= timeseries_import_times[i + 1]:
-                    raise Exception("PIMixin: Time stamps must be strictly increasing.")
-
-        if self.__timeseries_import.dt:
-            # Check if the timeseries are truly equidistant
-            if self.pi_validate_timeseries:
-                dt = timeseries_import_times[1] - timeseries_import_times[0]
-                for i in range(len(timeseries_import_times) - 1):
-                    if timeseries_import_times[i + 1] - timeseries_import_times[i] != dt:
-                        raise Exception(
-                            "PIMixin: Expecting equidistant timeseries, the time step towards "
-                            f"{timeseries_import_times[i + 1]} is not the same as the time step(s) "
-                            "before. Set unit to nonequidistant if this is intended."
-                        )
 
         # Offer input timeseries to IOMixin
         self.io.reference_datetime = self.__timeseries_import.forecast_datetime
