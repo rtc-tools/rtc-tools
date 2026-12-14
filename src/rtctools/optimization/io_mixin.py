@@ -6,6 +6,7 @@ from abc import ABCMeta, abstractmethod
 import casadi as ca
 import numpy as np
 
+from rtctools._internal.alias_tools import AliasDict
 from rtctools._internal.caching import cached
 from rtctools._internal.ensemble_bounds_decorator import ensemble_bounds_check
 from rtctools.optimization.optimization_problem import OptimizationProblem
@@ -267,6 +268,21 @@ class IOMixin(OptimizationProblem, metaclass=ABCMeta):
                 s.values[np.isnan(s.values)] = 0.0
                 seed[variable] = s
         return seed
+
+    def read_seed_timeseries(self, basename):
+        """
+        Read seed timeseries from a file in the input folder, in the format of the import
+        timeseries. Used by :class:`SeedMixin`.
+
+        As with :py:meth:`read`, each IO mixin calls the parent class first, and then adds
+        the timeseries of its own file, if that file exists.
+
+        :param basename: The file name, without extension.
+
+        :returns: A list with one ``{variable: Timeseries}`` dictionary per ensemble member,
+            with times in seconds relative to :py:attr:`io.reference_datetime`.
+        """
+        return [AliasDict(self.alias_relation) for _ in range(self.ensemble_size)]
 
     @cached
     def parameters(self, ensemble_member):

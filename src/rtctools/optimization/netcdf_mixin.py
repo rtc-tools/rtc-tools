@@ -3,6 +3,7 @@ from collections import OrderedDict
 
 import rtctools.data.netcdf as netcdf
 from rtctools.optimization.io_mixin import IOMixin
+from rtctools.optimization.timeseries import Timeseries
 
 logger = logging.getLogger("rtctools")
 
@@ -82,40 +83,41 @@ class NetCDFMixin(IOMixin):
 
         # store the station data for later use
         self.__stations = dataset.read_station_data()
-        # read all available timeseries from the dataset
-        timeseries_var_keys = dataset.find_timeseries_variables()
 
-        for parameter in timeseries_var_keys:
-            for i, station_id in enumerate(self.__stations.station_ids):
+        timeseries = self.__read_timeseries(dataset, self.__stations)
+        for ensemble_member_index, member_timeseries in enumerate(timeseries):
+            for name, values in member_timeseries.items():
+                self.io.set_timeseries(name, self.__timeseries_times, values, ensemble_member_index)
+
+        logger.debug("NetCDFMixin: Read timeseries")
+
+    def __read_timeseries(self, dataset, stations):
+        """Returns a list with one ``{variable: values}`` dictionary per ensemble member."""
+        timeseries = [{} for _ in range(dataset.ensemble_size)]
+        for parameter in dataset.find_timeseries_variables():
+            # Variables without the ensemble dimension apply to all ensemble members.
+            per_member = (
+                dataset.ensemble_member_variable is not None
+                and dataset.ensemble_member_variable.dimensions[0]
+                in dataset.variable_dimensions(parameter)
+            )
+            for i, station_id in enumerate(stations.station_ids):
                 name = self.netcdf_id_to_variable(station_id, parameter)
-
-                if dataset.ensemble_member_variable is not None:
-                    if dataset.ensemble_member_variable.dimensions[
-                        0
-                    ] in dataset.variable_dimensions(parameter):
-                        for ensemble_member_index in range(self.__timeseries_import.ensemble_size):
-                            values = dataset.read_timeseries_values(
-                                i, parameter, ensemble_member_index
-                            )
-                            self.io.set_timeseries(
-                                name, self.__timeseries_times, values, ensemble_member_index
-                            )
-                    else:
-                        values = dataset.read_timeseries_values(i, parameter, 0)
-                        for ensemble_member_index in range(self.__timeseries_import.ensemble_size):
-                            self.io.set_timeseries(
-                                name, self.__timeseries_times, values, ensemble_member_index
-                            )
+                if per_member:
+                    for ensemble_member_index, member_timeseries in enumerate(timeseries):
+                        member_timeseries[name] = dataset.read_timeseries_values(
+                            i, parameter, ensemble_member_index
+                        )
                 else:
                     values = dataset.read_timeseries_values(i, parameter, 0)
-                    self.io.set_timeseries(name, self.__timeseries_times, values, 0)
+                    for member_timeseries in timeseries:
+                        member_timeseries[name] = values
 
                 logger.debug(
                     f'Read timeseries data for station id "{station_id}" and '
                     f'parameter "{parameter}", stored under variable name "{name}"'
                 )
-
-        logger.debug("NetCDFMixin: Read timeseries")
+        return timeseries
 
     def write(self):
         # Call parent class first for default behaviour
@@ -174,3 +176,19 @@ class NetCDFMixin(IOMixin):
                 )
 
         dataset.close()
+
+    def read_seed_timeseries(self, basename):
+        # Call parent class first for default behaviour
+        seeds = super().read_seed_timeseries(basename)
+
+        try:
+            dataset = netcdf.ImportDataset(self._input_folder, basename)
+        except FileNotFoundError:
+            return seeds
+
+        times = self.io.datetime_to_sec(dataset.read_import_times(), self.io.reference_datetime)
+        timeseries = self.__read_timeseries(dataset, dataset.read_station_data())
+        for member, member_timeseries in enumerate(timeseries):
+            for variable, values in member_timeseries.items():
+                seeds[member][variable] = Timeseries(times, values)
+        return seeds
