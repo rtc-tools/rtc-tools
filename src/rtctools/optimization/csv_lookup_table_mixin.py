@@ -418,9 +418,12 @@ class CSVLookupTableMixin(OptimizationProblem):
                         # monotonicity and curvature from curvefit_options.ini are not
                         # applied here: bisplrep has no shape constraints (see the warning
                         # in the options handling above).
-                        tck = bisplrep(
-                            csvinput[inputs[0]], csvinput[inputs[1]], csvinput[output], kx=kx, ky=ky
+                        # A column with only whole numbers is read as integers, and SciPy
+                        # 1.18.1's bisplrep raises or crashes on integer input.
+                        x, y, z = (
+                            np.asarray(csvinput[name], dtype=float) for name in (*inputs, output)
                         )
+                        tck = bisplrep(x, y, z, kx=kx, ky=ky)
                     else:
                         raise Exception(
                             f"CSVLookupTableMixin: Too few data points in {filename} "

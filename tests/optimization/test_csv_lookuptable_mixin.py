@@ -148,6 +148,13 @@ class TestCSVLookupMixin2D(TestCase):
                 f.write(ini_text)
         return Model2D(self.input_folder)
 
+    def test_table_of_whole_numbers_is_fitted(self):
+        # The CSV file holds only whole numbers, so its columns are read as integers
+        problem = self._make_problem()
+        problem.pre()
+        z = problem.lookup_tables(0)["z"].function(2.5, 2.5)
+        np.testing.assert_allclose(float(z), 6.25, atol=1e-6)
+
     def test_no_options_does_not_warn(self):
         problem = self._make_problem()
         with self.assertNoLogs("rtctools", level="WARNING"):
