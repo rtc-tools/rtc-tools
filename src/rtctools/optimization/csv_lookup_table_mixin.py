@@ -202,7 +202,9 @@ class CSVLookupTableMixin(OptimizationProblem):
     Cubic B-Splines are used to turn the data points into continuous lookup tables.
 
     Optionally, a file ``curvefit_options.ini`` may be included inside the ``lookup_tables`` folder.
-    This file contains, grouped per lookup table, the following options:
+    This file contains, grouped per lookup table, the following options. They only apply to
+    one-dimensional lookup tables. For two-dimensional lookup tables they are ignored, and a
+    warning is logged if either of them is set to a non-zero value:
 
     * monotonicity:
         * is an integer, magnitude is ignored
@@ -219,7 +221,9 @@ class CSVLookupTableMixin(OptimizationProblem):
     .. note::
 
         Currently only one-dimensional lookup tables are fully supported.  Support for two-
-        dimensional lookup tables is experimental.
+        dimensional lookup tables is experimental.  Two-dimensional lookup tables are fitted
+        with SciPy's ``bisplrep``, which has no shape constraints, so the ``monotonicity`` and
+        ``curvature`` options of ``curvefit_options.ini`` have no effect on them.
 
     :cvar csv_delimiter:  Column delimiter used in CSV files. Default is ``,``.
     :cvar csv_lookup_table_debug:  Whether to generate plots of the spline fits.
@@ -313,6 +317,19 @@ class CSVLookupTableMixin(OptimizationProblem):
             # Get monotonicity and curvature from ini file
             mono, mono2, curv = get_curvefit_options(output)
 
+            # The 2D fit (bisplrep) has no shape constraints, so these options cannot be applied.
+            # Warn here, before the cache check, so that the user is told on every run.
+            if len(inputs) == 2:
+                ignored = [
+                    name for name, value in (("monotonicity", mono), ("curvature", curv)) if value
+                ]
+                if ignored:
+                    logger.warning(
+                        f"CSVLookupTableMixin: {' and '.join(ignored)} set in curvefit_options.ini "
+                        f"for 2D lookup table {output} will be ignored. These options only apply "
+                        f"to 1D lookup tables."
+                    )
+
             logger.debug(f"CSVLookupTableMixin: Output is {output}, inputs are {inputs}.")
 
             tck = None
@@ -398,11 +415,15 @@ class CSVLookupTableMixin(OptimizationProblem):
 
                     # 2D spline fitting needs (kx+1)*(ky+1) data points
                     if len(csvinput[output]) >= (kx + 1) * (ky + 1):
-                        # TODO: add curvature parameters from curvefit_options.ini
-                        # once 2d fit is implemented
-                        tck = bisplrep(
-                            csvinput[inputs[0]], csvinput[inputs[1]], csvinput[output], kx=kx, ky=ky
+                        # monotonicity and curvature from curvefit_options.ini are not
+                        # applied here: bisplrep has no shape constraints (see the warning
+                        # in the options handling above).
+                        # A column with only whole numbers is read as integers, and SciPy
+                        # 1.18.1's bisplrep raises or crashes on integer input.
+                        x, y, z = (
+                            np.asarray(csvinput[name], dtype=float) for name in (*inputs, output)
                         )
+                        tck = bisplrep(x, y, z, kx=kx, ky=ky)
                     else:
                         raise Exception(
                             f"CSVLookupTableMixin: Too few data points in {filename} "
