@@ -153,6 +153,16 @@ class TestHomotopyMixin(TestCase):
                 self.assertTrue(problem.optimize())
                 self.assertEqual(problem.solved, expected)
 
+    def test_priority_solver_stats_of_last_step(self):
+        problem = HomotopyGPModel(skip_intermediate_priorities=True)
+        problem.skip_intermediate_priority_1 = True
+        self.assertTrue(problem.optimize())
+        # The intermediate steps solve only priority 2 and the last step solves 1 and 2,
+        # so stats kept from an earlier step would put priority 2 first.
+        stats = problem.priority_solver_stats
+        self.assertEqual(list(stats.keys()), [1, 2])
+        self.assertIs(stats[2], problem.solver_stats)
+
     def test_time_dependent_theta(self):
         problem = DelayedHistoryModel("ModelHomotopyInput", non_linear_thresh_time_idx=3)
         self.assertTrue(problem.optimize())

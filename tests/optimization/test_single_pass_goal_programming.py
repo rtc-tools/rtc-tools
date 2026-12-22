@@ -285,6 +285,43 @@ class TestSinglePassGoalProgramming(TestCase):
         for problem in (self.problem_gp, self.problem_append):
             self.assertEqual(problem._initial_seed["path_eps_0_1"].values.shape, (n_times, 2))
 
+    def test_priority_solver_stats(self):
+        for problem in (self.problem_gp, self.problem_append, self.problem_update):
+            stats = problem.priority_solver_stats
+            self.assertEqual(list(stats.keys()), [1, 2, 3])
+            for priority_stats in stats.values():
+                self.assertTrue(priority_stats["success"])
+
+    def test_priority_solver_stats_reset_on_optimize(self):
+        problem = ModelSinglePassGoalProgrammingAppend()
+        # A stale entry, as if left by an earlier run, must be gone after optimize().
+        problem.priority_solver_stats[0] = {}
+        problem.optimize()
+        self.assertEqual(list(problem.priority_solver_stats.keys()), [1, 2, 3])
+
+
+class ModelSinglePassFailingPriority(ModelSinglePassGoalProgrammingAppend):
+    """Treats the solve at priority 2 as a failure."""
+
+    def priority_started(self, priority):
+        super().priority_started(priority)
+        self.test_started_priority = priority
+
+    def solver_success(self, solver_stats, log_solver_failure_as_error):
+        success, log_level = super().solver_success(solver_stats, log_solver_failure_as_error)
+        if self.test_started_priority == 2:
+            success = False
+        return success, log_level
+
+
+class TestSinglePassGoalProgrammingFailingPriority(TestCase):
+    def test_priority_solver_stats(self):
+        problem = ModelSinglePassFailingPriority()
+        self.assertFalse(problem.optimize(log_solver_failure_as_error=False))
+        stats = problem.priority_solver_stats
+        self.assertEqual(list(stats.keys()), [1, 2])
+        self.assertIs(stats[2], problem.solver_stats)
+
 
 class ModelSinglePassGoalProgrammingCachingQPSol(ModelSinglePassGoalProgrammingAppend):
     def pre(self):

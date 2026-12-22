@@ -365,6 +365,7 @@ class SinglePassGoalProgrammingMixin(_GoalProgrammingMixinBase):
 
         self._gp_first_run = True
         self.__results_are_current = False
+        self._gp_priority_solver_stats = {}
 
         self.__current_priority = 0
         self.__original_constraints = None
@@ -429,6 +430,7 @@ class SinglePassGoalProgrammingMixin(_GoalProgrammingMixinBase):
                 postprocessing=False,
                 log_solver_failure_as_error=log_solver_failure_as_error,
             )
+            self._gp_priority_solver_stats[priority] = self.solver_stats
             if not success:
                 break
 

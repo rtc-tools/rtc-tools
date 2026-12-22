@@ -684,6 +684,7 @@ class GoalProgrammingMixin(_GoalProgrammingMixinBase):
         self.__original_constant_input_keys = {}
         self.__original_parameter_keys = {}
         self._gp_n_priorities = len(subproblems)
+        self._gp_priority_solver_stats = {}
         for i, (priority, goals, path_goals) in enumerate(subproblems):
             logger.info(f"Solving goals at priority {priority}")
             self._gp_current_priority = priority
@@ -724,6 +725,7 @@ class GoalProgrammingMixin(_GoalProgrammingMixinBase):
                 postprocessing=False,
                 log_solver_failure_as_error=log_solver_failure_as_error,
             )
+            self._gp_priority_solver_stats[priority] = self.solver_stats
             if not success:
                 break
 

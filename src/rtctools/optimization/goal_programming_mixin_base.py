@@ -4,6 +4,7 @@ import sys
 from abc import ABCMeta, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable
+from typing import Any
 
 import casadi as ca
 import numpy as np
@@ -533,6 +534,32 @@ class _GoalProgrammingMixinBase(OptimizationProblem, metaclass=ABCMeta):
         super().__init__(**kwargs)
         self._gp_current_priority = None  # Set to the active priority during optimize()
         self._gp_n_priorities = 0  # Set to the total number of priorities during optimize()
+        self._gp_priority_solver_stats: dict[int, dict[str, Any]] = {}
+
+    @property
+    def priority_solver_stats(self) -> dict[int, dict[str, Any]]:
+        """
+        The solver stats of each priority solved in the last call to ``optimize()``.
+
+        The keys are the priorities, in the order in which they were solved. Each value
+        is the dictionary that :py:attr:`OptimizationProblem.solver_stats` returned right
+        after the solve of that priority. Its contents depend on the solver, but it
+        typically contains ``return_status`` and ``success``. That ``success`` is what the
+        solver reported. Whether goal programming continues is decided by
+        :py:meth:`OptimizationProblem.solver_success`, which can judge a status differently.
+
+        If the solver fails at a priority, goal programming stops, and
+        :py:meth:`priority_completed` is not called for that priority. Its solver stats
+        are still included here, so that it can be checked after ``optimize()`` which
+        priority failed, and with what status. In ``GoalProgrammingMixin``, priorities
+        that are skipped in :py:meth:`priority_started` are not included.
+
+        With ``HomotopyMixin``, goal programming runs once for every homotopy step. This
+        property then holds the solver stats of the last step.
+
+        :returns: A dictionary mapping each solved priority to its solver stats.
+        """
+        return self._gp_priority_solver_stats
 
     def _gp_n_objectives(self, subproblem_objectives, ensemble_member):
         return ca.vertcat(*[o(self, ensemble_member) for o in subproblem_objectives]).size1()
@@ -1157,6 +1184,9 @@ class _GoalProgrammingMixinBase(OptimizationProblem, metaclass=ABCMeta):
     def priority_completed(self, priority: int) -> None:
         """
         Called after optimization for goals of certain priority is completed.
+
+        This method is not called for a priority at which the solver fails. The solver
+        stats of that priority are available in :py:attr:`priority_solver_stats`.
 
         :param priority: The priority level that was completed.
         """

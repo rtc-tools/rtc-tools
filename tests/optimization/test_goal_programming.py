@@ -127,6 +127,20 @@ class TestGoalProgramming(TestCase):
     def test_number_of_completed_priorites(self):
         self.assertEqual(self.problem.n_priorities_completed, 2)
 
+    def test_priority_solver_stats(self):
+        stats = self.problem.priority_solver_stats
+        self.assertEqual(list(stats.keys()), [1, 2])
+        for priority_stats in stats.values():
+            self.assertTrue(priority_stats["success"])
+            self.assertIn("return_status", priority_stats)
+        self.assertIs(stats[2], self.problem.solver_stats)
+
+    def test_priority_solver_stats_reset_on_optimize(self):
+        # The second run skips priority 1, so its stats must not remain from the first run.
+        self.problem.test_skip_priority = True
+        self.problem.optimize()
+        self.assertEqual(list(self.problem.priority_solver_stats.keys()), [2])
+
 
 class TestGoalProgrammingSkipPriority(TestCase):
     def setUp(self):
@@ -146,6 +160,42 @@ class TestGoalProgrammingSkipPriority(TestCase):
 
     def test_number_of_completed_priorites(self):
         self.assertEqual(self.problem.n_priorities_completed, 1)
+
+    def test_priority_solver_stats(self):
+        self.assertEqual(list(self.problem.priority_solver_stats.keys()), [2])
+
+
+class ModelFailingPriority(Model):
+    """Lets the solver stop after zero iterations at priority 2."""
+
+    def priority_started(self, priority: int) -> None:
+        super().priority_started(priority)
+        self.test_started_priority = priority
+
+    def solver_options(self):
+        options = super().solver_options()
+        if getattr(self, "test_started_priority", None) == 2:
+            options["ipopt"]["max_iter"] = 0
+        return options
+
+
+class TestGoalProgrammingFailingPriority(TestCase):
+    def setUp(self):
+        self.problem = ModelFailingPriority()
+        self.success = self.problem.optimize(log_solver_failure_as_error=False)
+
+    def test_optimize_fails(self):
+        self.assertFalse(self.success)
+
+    def test_priority_completed_not_called_for_failed_priority(self):
+        self.assertEqual(self.problem.n_priorities_completed, 1)
+
+    def test_priority_solver_stats(self):
+        stats = self.problem.priority_solver_stats
+        self.assertEqual(list(stats.keys()), [1, 2])
+        self.assertTrue(stats[1]["success"])
+        self.assertFalse(stats[2]["success"])
+        self.assertEqual(stats[2]["return_status"], "Maximum_Iterations_Exceeded")
 
 
 class GoalNoMinMax(Goal):

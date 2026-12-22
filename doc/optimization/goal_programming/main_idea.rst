@@ -59,11 +59,13 @@ These options are set with
 :py:meth:`rtctools.optimization.goal_programming_mixin.GoalProgrammingMixin.goal_programming_options`.
 
 .. autoclass:: rtctools.optimization.goal_programming_mixin.GoalProgrammingMixin
-    :members: goal_programming_options, goals, path_goals, priority_started, priority_completed
+    :members: goal_programming_options, goals, path_goals, priority_started, priority_completed,
+              priority_solver_stats
     :show-inheritance:
 
 .. autoclass:: rtctools.optimization.single_pass_goal_programming_mixin.SinglePassGoalProgrammingMixin
-    :members: goal_programming_options, goals, path_goals, priority_started, priority_completed
+    :members: goal_programming_options, goals, path_goals, priority_started, priority_completed,
+              priority_solver_stats
     :show-inheritance:
 
 .. autoclass:: rtctools.optimization.single_pass_goal_programming_mixin.CachingQPSol
