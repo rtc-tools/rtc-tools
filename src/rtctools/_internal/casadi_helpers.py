@@ -74,6 +74,7 @@ def substitute_in_external(
 def interpolate(ts, xs, t, equidistant, mode=0):
     if mode != 0:
         # Piecewise constant: mode 1 is floor, mode 2 is ceil
+        ts = np.asarray(ts)
         if (ts[1:] <= ts[:-1]).any():
             raise ValueError("Time stamps must be strictly increasing.")
         if isinstance(xs, np.ndarray):
