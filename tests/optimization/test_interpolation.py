@@ -274,6 +274,19 @@ class TestNumericalBlockInterpolation(TestNumericalInterpolation):
             self.y_backward,
         )
 
+    def test_block_list_times(self):
+        np.testing.assert_array_equal(
+            self.problem.interpolate(
+                self.t.tolist(),
+                self.ts_equi.tolist(),
+                self.fs,
+                self.f_left,
+                self.f_right,
+                self.problem.INTERPOLATION_PIECEWISE_CONSTANT_FORWARD,
+            ),
+            self.y_forward,
+        )
+
 
 class TestNumericalInterpolationExceptions(TestNumericalInterpolation):
     def test_array_no_fleft(self):

@@ -1,6 +1,8 @@
 import logging
 from datetime import timedelta
 
+import numpy as np
+
 import rtctools.data.pi as pi
 import rtctools.data.rtc as rtc
 from rtctools.optimization.io_mixin import IOMixin
@@ -150,7 +152,7 @@ class PIMixin(IOMixin):
 
         # Get time stamps
         times = self.times()
-        if len(set(times[1:] - times[:-1])) == 1:
+        if len(set(np.diff(times))) == 1:
             dt = timedelta(seconds=times[1] - times[0])
         else:
             dt = None

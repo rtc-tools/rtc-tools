@@ -47,6 +47,11 @@ class Model(PIMixin, ModelicaMixin, CollocatedIntegratedOptimizationProblem):
         return compiler_options
 
 
+class ModelListTimes(Model):
+    def times(self, variable=None):
+        return super().times(variable).tolist()
+
+
 class TestPIMixin(TestCase):
     def setUp(self):
         self.problem = Model()
@@ -109,6 +114,11 @@ class TestPIMixin(TestCase):
             + self.problem.get_timeseries("x", 0).values[t_idx + 2]
         ) / 2
         self.assertAlmostEqual(self.problem.timeseries_at("x", t), x_ref, self.tolerance)
+
+    def test_write_list_times(self):
+        problem = ModelListTimes()
+        problem.optimize()
+        self.assertEqual(problem.timeseries_export.dt, self.problem.timeseries_export.dt)
 
     def test_ensemble_member_indexes(self):
         # we expect a value error when ensembele member indexes are not zero-based and
