@@ -258,7 +258,7 @@ class CSVMixin(IOMixin):
                             times,
                             self.times(output_variable),
                             values,
-                            self.interpolation_method(output_variable),
+                            mode=self.interpolation_method(output_variable),
                         )
                 except KeyError:
                     try:

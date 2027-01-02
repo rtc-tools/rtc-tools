@@ -186,7 +186,10 @@ class PIMixin(IOMixin):
                         values = results[alias]
                         if len(values) != len(times):
                             values = self.interpolate(
-                                times, self.times(alias), values, self.interpolation_method(alias)
+                                times,
+                                self.times(alias),
+                                values,
+                                mode=self.interpolation_method(alias),
                             )
                     except KeyError:
                         try:
