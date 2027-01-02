@@ -1028,6 +1028,7 @@ class OptimizationProblem(DataStoreAccessor, metaclass=ABCMeta):
 
         # Handle f_left / f_right:
         if hasattr(t, "__iter__"):
+            t = np.asarray(t)
             v[t < ts[0]] = f_left
             v[t > ts[-1]] = f_right
         else:
