@@ -150,7 +150,10 @@ class NetCDFMixin(IOMixin):
                     values = results[var_name]
                     if len(values) != len(times):
                         values = self.interpolate(
-                            times, self.times(var_name), values, self.interpolation_method(var_name)
+                            times,
+                            self.times(var_name),
+                            values,
+                            mode=self.interpolation_method(var_name),
                         )
                 except KeyError:
                     try:
