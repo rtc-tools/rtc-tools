@@ -25,6 +25,12 @@ class TestInterpolate(TestCase):
                 symbolic = ca.Function("f", [xs_sym], [interpolate(ts, xs_sym, t, False, mode)])
                 np.testing.assert_array_equal(symbolic(xs), expected)
 
+    def test_piecewise_constant_accepts_list_of_times(self):
+        xs = ca.DM([1.0, 2.0])
+        for mode, expected in ((1, [1.0, 1.0]), (2, [1.0, 2.0])):
+            result = interpolate([0.0, 1.0], xs, [0.0, 0.5], False, mode)
+            np.testing.assert_array_equal(result, ca.DM(expected))
+
     def test_piecewise_constant_rejects_non_increasing_times(self):
         for ts in ([0.0, 1.0, 1.0, 2.0], [0.0, 2.0, 1.0]):
             with self.assertRaises(ValueError):
