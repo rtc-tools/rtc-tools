@@ -60,9 +60,6 @@ class NetCDFMixin(IOMixin):
         super().read()
 
         dataset = netcdf.ImportDataset(self._input_folder, self.timeseries_import_basename)
-        # Although they are not used outside of this method, we add some
-        # variables to self for debugging purposes
-        self.__timeseries_import = dataset
 
         # store the import times
         times = self.__timeseries_times = dataset.read_import_times(
