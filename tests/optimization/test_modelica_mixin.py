@@ -173,8 +173,10 @@ class ModelShort(Model):
 
 class ModelListTimes(Model):
     def times(self, variable=None):
-        times = super().times(variable)
-        return times if variable is None else list(times)
+        return super().times(variable).tolist()
+
+    def constant_inputs(self, ensemble_member):
+        return {"constant_input": Timeseries(self.times(), np.linspace(1.0, 0.0, 21))}
 
 
 class ModelAggregation(Model):

@@ -363,7 +363,7 @@ class CollocatedIntegratedOptimizationProblem(OptimizationProblem, metaclass=ABC
                 )
 
         # Collocation times
-        collocation_times = self.times()
+        collocation_times = np.asarray(self.times())
         n_collocation_times = len(collocation_times)
 
         # Dynamic parameters
